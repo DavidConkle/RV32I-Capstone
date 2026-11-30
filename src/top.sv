@@ -16,6 +16,7 @@ module rv32i_top (
 
   typedef struct packed {
     logic [31:0] PC;
+    logic [31:0] PC_next;
     logic [31:0] Instr;
   } if_id_t;
 
@@ -31,15 +32,20 @@ module rv32i_top (
     logic [3:0]  ALUControl;
     // data
     logic [31:0] PC;
+    logic [31:0] PC_next;
     logic [31:0] D1;
     logic [31:0] D2;
     logic [4:0]  RD;
     logic [31:0] ImmExt;
     logic [4:0]  RS1Addr;
     logic [4:0]  RS2Addr;
+
+    logic StoreLink;
+    logic [2:0]  CompareType;
   } id_ex_t;
 
   typedef struct packed {
+    logic [31:0] PC_next;
     logic        WriteEnable;
     logic [2:0]  Funct3;
     logic        WriteSel;
@@ -48,14 +54,19 @@ module rv32i_top (
     logic [31:0] ALUOut;
     logic [31:0] D2Fwd;
     logic [4:0]  RD;
+
+    logic StoreLink;
   } ex_mem_t;
 
   typedef struct packed {
+    logic [31:0] PC_next;
     logic        WriteEnable;
     logic        WriteSel;
     logic [31:0] ALUOut;
     logic [31:0] MemAl;
     logic [4:0]  RD;
+
+    logic StoreLink;
   } mem_wb_t;
 
   // in = value entering the register, out = value leaving the register
@@ -107,6 +118,7 @@ module rv32i_top (
 
   // WB
   logic [31:0] RegData;
+  logic [31:0] RegData1;
 
   // ===========================================================================
   // IF stage
@@ -137,6 +149,8 @@ module rv32i_top (
   assign if_id_in.PC    = PC;
   assign if_id_in.Instr = Instr_IF;
 
+  assign if_id_in.PC_next = PCNext;
+
   // Update register content at positive clock edge
   always_ff @(posedge CLK) begin
     if (CLR_IF_ID)        if_id_out <= '0;
@@ -151,6 +165,7 @@ module rv32i_top (
   assign id_ex_in.RS2Addr = if_id_out.Instr[24:20];
   assign id_ex_in.RD      = if_id_out.Instr[11:7];
   assign id_ex_in.PC      = if_id_out.PC;
+  assign id_ex_in.PC_next = if_id_out.PC_next;
 
   control_unit u_control_unit (
     .opcode      (if_id_out.Instr[6:0]),
@@ -163,8 +178,14 @@ module rv32i_top (
     .MemWrite    (id_ex_in.MemWrite),
     .WriteSel    (id_ex_in.WriteSel),
     .Funct3      (id_ex_in.Funct3),
-    .WriteEnable (id_ex_in.WriteEnable)
+    .WriteEnable (id_ex_in.WriteEnable),
+
+    .Comparison  (id_ex_in.CompareType),
+    .StoreLink   (id_ex_in.StoreLink)
   );
+
+  // Register input MUX for JAL and JALR
+
 
   register_file u_register_file (
     .clk          (CLK),
@@ -172,7 +193,7 @@ module rv32i_top (
     .read_addr2   (if_id_out.Instr[24:20]),
     .write_enable (mem_wb_out.WriteEnable),
     .write_addr   (mem_wb_out.RD),
-    .write_data   (RegData),
+    .write_data   (RegData1),
     
     .read_data1   (id_ex_in.D1),
     .read_data2   (id_ex_in.D2)
@@ -246,6 +267,10 @@ module rv32i_top (
   assign ex_mem_in.D2Fwd       = D2Fwd_EX;
   assign ex_mem_in.RD          = id_ex_out.RD;
 
+  assign ex_mem_in.StoreLink  = id_ex_out.StoreLink;
+  assign ex_mem_in.PC_next = id_ex_out.PC_next;
+
+
   // Update register content at positive clock edge
   always_ff @(posedge CLK) begin
     if (CLR_EX_M)        ex_mem_out <= '0;
@@ -281,6 +306,10 @@ module rv32i_top (
   assign mem_wb_in.MemAl       = MemAl_M;
   assign mem_wb_in.RD          = ex_mem_out.RD;
 
+  assign mem_wb_in.StoreLink = ex_mem_out.StoreLink;
+  assign mem_wb_in.PC_next = ex_mem_out.PC_next;
+
+
   // Update register content at positive clock edge
   always_ff @(posedge CLK) begin
     if (CLR_M_WB)        mem_wb_out <= '0;
@@ -292,5 +321,6 @@ module rv32i_top (
   // ===========================================================================
 
   assign RegData = mem_wb_out.WriteSel ? mem_wb_out.MemAl : mem_wb_out.ALUOut;   // 1 = memory load data
+  assign RegData1 = mem_wb_out.StoreLink ? mem_wb_out.PC_next : RegData;         // 1 = linked jump 
 
 endmodule
