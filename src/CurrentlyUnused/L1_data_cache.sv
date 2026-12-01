@@ -34,23 +34,23 @@ module l1_data_cache #(
     input logic rst_n,
 
     //CPU interface
-    input logic        mem_access,      // CPU requests a load or store (There is a load or store to handle)
-    input logic        cpu_write,       // 1 = store, 0 = load when mem_access is high  (which operation)
-    input logic [31:0] cpu_addr,        // Address from CPU -> split into tag, index, offset  (where)
-    input logic [31:0] cpu_wdata,       // Data to write to cache  (what value should i store)
-    input logic [2:0]  funct3,          // selects byte, half-word, or word for load/store  (how much should i store: 1 byte, 2 bytes, or 4 bytes)
+    input logic        mem_access,      // CPU requests a load or store
+    input logic        cpu_write,       // 1 = store, 0 = load when mem_access is high 
+    input logic [31:0] cpu_addr,        // Address from CPU 
+    input logic [31:0] cpu_wdata,       // Data to write to cache  
+    input logic [2:0]  funct3,          // selects byte, half-word, or word for load/store 
 
-    output logic [31:0] cpu_rdata,      // Data read from cache to CPU (here is the word you requested from the load request)
-    output logic        cache_hit,      // Cache hit signal  (I have the requested line available)
+    output logic [31:0] cpu_rdata,      // Data read from cache to CPU
+    output logic        cache_hit,      // Cache hit signal 
 
 
     //Memory interface
-    output logic mem_req,           // Cache requests a block from memory (refill or write-back)
-    output logic mem_write,         // 1 = write to memory (write-back), 0 = read from memory (refill)
-    output logic [31:0] mem_addr,   // Starting byte address of the block to read/write from/to memory
+    output logic mem_req,           // Cache requests a block from memory 
+    output logic mem_write,         // 1 = write, 0 = read 
+    output logic [31:0] mem_addr,   // Starting byte address 
     output logic [BLOCK_BITS-1:0] mem_wdata, // Evicted cache line to write back to memory (if dirty)
-    input logic [BLOCK_BITS-1:0] mem_data,    // data to replace the cache line on a miss (refill)
-    input logic mem_ready           // Memory completed the request (refill or write-back)
+    input logic [BLOCK_BITS-1:0] mem_data,    // data to replace the cache line on a miss
+    input logic mem_ready           // Memory completed the request 
 );
 
     //Parameters for cache configuration
@@ -86,25 +86,25 @@ module l1_data_cache #(
         } state_t;
 
     state_t state;
-    logic [TAG_BITS-1:0] miss_tag;       // Tag of the block that caused a miss
-    logic [INDEX_BITS-1:0] miss_index;   // Index of the block that caused a miss
+    logic [TAG_BITS-1:0] miss_tag;       
+    logic [INDEX_BITS-1:0] miss_index;  
    
     // HIT 
     logic tag_match;
-    assign tag_match = (valid[index] && (tags[index] == tag));  // check valid bit too not just index/row?
+    assign tag_match = (valid[index] && (tags[index] == tag));  
     assign cache_hit = mem_access && (state == IDLE) && tag_match;           // Makes sure cache isn't trying to get memory data when it is a hit
     assign cpu_rdata = (cache_hit) ? data[index][offset[OFFSET_BITS-1:2]*32 +: 32]: 32'b0; // cache hit 
     
     // Memory outputs/requests
-    assign mem_req = (state == REFILL) || (state == WRITEBACK);    // Request memory if in REFILL or WRITEBACK state
-    assign mem_write = (state == WRITEBACK);                  // Write back to memory if in WRITEBACK state
+    assign mem_req = (state == REFILL) || (state == WRITEBACK);   
+    assign mem_write = (state == WRITEBACK);                  
 
     // Memory address for refill or write back
     always_comb begin
         if (state == WRITEBACK) begin
-            mem_addr = {tags[miss_index], miss_index, {OFFSET_BITS{1'B0}}}; // Address of the block to write back
+            mem_addr = {tags[miss_index], miss_index, {OFFSET_BITS{1'B0}}};
         end else begin
-            mem_addr = {miss_tag, miss_index, {OFFSET_BITS{1'B0}}};        // Address of the block to refill
+            mem_addr = {miss_tag, miss_index, {OFFSET_BITS{1'B0}}};        
         end
     end
     
