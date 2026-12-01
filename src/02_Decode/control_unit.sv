@@ -10,9 +10,14 @@ module control_unit
   output logic       RS1Source,
   output logic       RS2Source,
   output logic       MemWrite,
+  output logic       MemRead,
   output logic       WriteSel,
   output logic [2:0] Funct3,
-  output logic       WriteEnable
+  output logic       WriteEnable,
+
+  output logic [2:0] Comparison,
+  output logic StoreLink
+
 );
   
   // Funct3 is unchanged (Might make sense to remove later)
@@ -23,7 +28,8 @@ module control_unit
   // ---------------------------------------------------------------------------
   alu_ops alu_op_r;
   alu_ops alu_op_i;
-  
+  cmp_ops compare;
+
   always_comb begin
     // R-type:
     case (funct3)
@@ -72,9 +78,18 @@ module control_unit
       3'b111:  alu_op_i = AND;
       default: alu_op_i = ADD;
     endcase
+    
+    case (funct3)
+      3'b000:  compare = BEQ;
+      3'b001:  compare = BNE;
+      3'b100:  compare = BLT;
+      3'b101:  compare = BGE;
+      3'b110:  compare = BLTU;
+      3'b111:  compare = BGEU;
+      default: compare = BEQ;
+    endcase
+
   end
-  
-  
   // ---------------------------------------------------------------------------
   // Main decoder logic
   // ---------------------------------------------------------------------------
@@ -87,6 +102,9 @@ module control_unit
     MemWrite = 1'b0;
     WriteSel = 1'b0;
     WriteEnable = 1'b0;
+
+    Comparison = BEQ;
+    StoreLink = 0;
     
     // Drive output for each opcode
     case (opcode)
@@ -106,6 +124,7 @@ module control_unit
         RS2Source = 1'b1;
         WriteSel = 1'b1;
         WriteEnable = 1'b1;
+        MemRead = 1'b1;
       end
       
       OP_STORE: begin
@@ -115,15 +134,34 @@ module control_unit
       end
       
       OP_BRANCH: begin
-        // Processor currently does not support branching, will be updated later
+        Comparison = compare;
+        // ALU opperation setup
+        ALUControl = ADD; 
+        RS2Source = 1'b1; // Select immediate
+        RS1Source = 1'b1; // Select PC
+        // Handle jump selection in execute stage
+
       end
       
       OP_JAL: begin
-        // Processor currently does not support JAL, will be updated later
+        ALUControl = ADD;
+        RS2Source = 1'b1; // Select immediate
+        RS1Source = 1'b1; // Select PC
+        // Setup to write back into PC
+        // Write PC + 4 into destination register, destination is already accepted and passed through pipeline regisers
+        WriteEnable = 1'b1;
+        StoreLink = 1;
+
       end
       
       OP_JALR: begin
-        // Processor currently does not support JALR, will be updated later
+        ALUControl = ADD;
+        RS2Source = 1'b1; // Select immediate
+        RS1Source = 1'b0; // Select register
+        // Setup to write back into PC
+        // Write PC + 4 into destination register
+        WriteEnable = 1'b1;
+        StoreLink = 1;
       end
 	
       OP_LUI: begin
