@@ -42,6 +42,9 @@ module rv32i_top (
 
     logic StoreLink;
     logic [2:0]  CompareType;
+    logic Jump;
+    logic Branch;
+
   } id_ex_t;
 
   typedef struct packed {
@@ -87,20 +90,6 @@ module rv32i_top (
   logic CLR_EX_M,  EN_n_EX_M;
   logic CLR_M_WB,  EN_n_M_WB;
 
-  // Set to CPU RST input signal so the CPU resets when RST is asserted
-  assign CLR_PC = RST;
-  assign CLR_IF_ID = RST;
-  assign CLR_ID_EX = RST;
-  assign CLR_EX_M  = RST;
-  assign CLR_M_WB = RST;
-  
-  // Enable all registers and PC since enable input is not yet used
-  assign EN_n_PC = 1'b1;
-  assign EN_n_IF_ID = 1'b0;
-  assign EN_n_ID_EX = 1'b0;
-  assign EN_n_EX_M = 1'b0;
-  assign EN_n_M_WB = 1'b0;
-
   // ===========================================================================
   // Remaining (non-registered) signals
   // ===========================================================================
@@ -112,6 +101,7 @@ module rv32i_top (
   // EX
   logic [1:0]  RS1_FWD, RS2_FWD;
   logic [31:0] D1Fwd_EX, D2Fwd_EX, ALUIn1, ALUIn2, ALUOut_EX;
+  logic BranchTrue;
 
   // MEM
   logic [31:0] Mem_M, MemAl_M;
@@ -120,9 +110,25 @@ module rv32i_top (
   logic [31:0] RegData;
   logic [31:0] RegData1;
 
+  // Set to CPU RST input signal so the CPU resets when RST is asserted
+  assign CLR_PC = RST;
+  assign CLR_IF_ID = RST||id_ex_out.Jump||(id_ex_out.Branch && BranchTrue);
+  assign CLR_ID_EX = RST||id_ex_out.Jump||(id_ex_out.Branch && BranchTrue);
+  assign CLR_EX_M  = RST;
+  assign CLR_M_WB = RST;
+  
+  // Enable all registers and PC since enable input is not yet used
+  assign EN_n_PC = 1'b1;
+  assign EN_n_IF_ID = 1'b0;
+  assign EN_n_ID_EX = 1'b0;
+  assign EN_n_EX_M = 1'b0;
+  assign EN_n_M_WB = 1'b0;
+
   // ===========================================================================
   // IF stage
   // ===========================================================================
+
+
 
   // PC register (Active-low EN tied to 0 in the schematic)
   program_counter u_program_counter(
@@ -134,8 +140,8 @@ module rv32i_top (
     .pc(PC)
   );
     
-  // Adder: PC + 4
-  assign PCNext = PC + 32'd4;
+  // PC next control, if no jump then +4, if jump then ALU output
+  assign PCNext = ((id_ex_out.Jump||(id_ex_out.Branch && BranchTrue))? {ALUOut_EX[31:1], 1'b0} : PC + 32'd4); 
 
   instruction_mem u_instruction_mem (
     .clk(CLK),            // Not used in design, will be used later with cache possibly
@@ -149,7 +155,7 @@ module rv32i_top (
   assign if_id_in.PC    = PC;
   assign if_id_in.Instr = Instr_IF;
 
-  assign if_id_in.PC_next = PCNext;
+  assign if_id_in.PC_next = PC + 32'd4;
 
   // Update register content at positive clock edge
   always_ff @(posedge CLK) begin
@@ -182,7 +188,9 @@ module rv32i_top (
     .WriteEnable (id_ex_in.WriteEnable),
 
     .Comparison  (id_ex_in.CompareType),
-    .StoreLink   (id_ex_in.StoreLink)
+    .StoreLink   (id_ex_in.StoreLink),
+    .Jump        (id_ex_in.Jump),
+    .Branch      (id_ex_in.Branch)
   );
 
   // Register input MUX for JAL and JALR
@@ -234,13 +242,13 @@ module rv32i_top (
   always_comb begin
     case (RS1_FWD)
       2'b01:   D1Fwd_EX = ex_mem_out.ALUOut;
-      2'b10:   D1Fwd_EX = RegData;
+      2'b10:   D1Fwd_EX = RegData1;
       default: D1Fwd_EX = id_ex_out.D1;
     endcase
 
     case (RS2_FWD)
       2'b01:   D2Fwd_EX = ex_mem_out.ALUOut;
-      2'b10:   D2Fwd_EX = RegData;
+      2'b10:   D2Fwd_EX = RegData1;
       default: D2Fwd_EX = id_ex_out.D2;
     endcase
   end
@@ -254,10 +262,16 @@ module rv32i_top (
     .b          (ALUIn2),
     .op         (id_ex_out.ALUControl),
     
-    .result     (ALUOut_EX),
-    .zero_flag  (),                 // not used yet (no branch hardware)
-    .less_flag  ()                  // not used yet (no branch hardware)
+    .result     (ALUOut_EX)
   );
+
+  cmp_unit u_cmp_unit (
+    .rs1        (D1Fwd_EX),
+    .rs2        (D2Fwd_EX),
+    .comparison (id_ex_out.CompareType),
+    
+    .cmp_true   (BranchTrue)             
+  );     
 
   // EX/MEM register
   assign ex_mem_in.WriteEnable = id_ex_out.WriteEnable;

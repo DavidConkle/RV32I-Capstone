@@ -16,7 +16,9 @@ module control_unit
   output logic       WriteEnable,
 
   output logic [2:0] Comparison,
-  output logic StoreLink
+  output logic StoreLink,
+  output logic Jump,
+  output logic Branch
 
 );
   
@@ -105,6 +107,8 @@ module control_unit
 
     Comparison = BEQ;
     StoreLink = 0;
+    Jump = 0;
+    Branch = 0;
     
     // Drive output for each opcode
     case (opcode)
@@ -140,6 +144,7 @@ module control_unit
         RS2Source = 1'b1; // Select immediate
         RS1Source = 1'b1; // Select PC
         // Handle jump selection in execute stage
+        Branch = 1;
 
       end
       
@@ -151,6 +156,7 @@ module control_unit
         // Write PC + 4 into destination register, destination is already accepted and passed through pipeline regisers
         WriteEnable = 1'b1;
         StoreLink = 1;
+        Jump = 1;
 
       end
       
@@ -162,6 +168,8 @@ module control_unit
         // Write PC + 4 into destination register
         WriteEnable = 1'b1;
         StoreLink = 1;
+        Jump = 1;
+
       end
 	
       OP_LUI: begin

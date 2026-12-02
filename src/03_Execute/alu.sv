@@ -5,9 +5,7 @@ module alu (
     input  logic [31:0] a,
     input  logic [31:0] b,
     input  logic [3:0]  op,
-    output logic [31:0] result,
-    output logic        zero_flag,
-    output logic        less_flag
+    output logic [31:0] result
 );
 
     always_comb begin
@@ -25,17 +23,5 @@ module alu (
             PASSB: result = b;
             default: result = 32'b0;
         endcase
-    end
-    
-    // raise zero flag if the result is zero
-    assign zero_flag = (result == 32'b0);
-
-    // raise less flag if un/signed a < b
-    always_comb begin
-        if (op == SLTU) begin
-            less_flag = (a < b);                   // unsigned less than (BLTU, BGEU, SLTU)
-        end else begin
-            less_flag = ($signed(a) < $signed(b)); // signed less than (BLT, BGE, SLT)
-        end
     end
 endmodule
