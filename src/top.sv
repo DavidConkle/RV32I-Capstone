@@ -1,8 +1,8 @@
 // -----------------------------------------------------------------------------
 // rv32i_top.sv
 //
-// Top level of the 5-stage RV32I pipeline (IF / ID / EX / MEM / WB).
-//
+// Top level of the 5-stage RV32I pipeline (IF / ID / EX / MEM / WB)
+// with load-use stalling and EX-stage branch/jump flushing.
 // -----------------------------------------------------------------------------
 
 module rv32i_top (
@@ -26,10 +26,15 @@ module rv32i_top (
     logic [2:0]  Funct3;
     logic        WriteSel;
     logic        MemWrite;
-    logic        MemRead;				// May be used later
+    logic        MemRead;
     logic        RS2Source;
     logic        RS1Source;
     logic [3:0]  ALUControl;
+    logic        StoreLink;
+    logic [2:0]  CompareType;
+    logic        Branch;
+    logic        Jump;
+    logic        IsJALR;
     // data
     logic [31:0] PC;
     logic [31:0] PC_next;
@@ -39,9 +44,6 @@ module rv32i_top (
     logic [31:0] ImmExt;
     logic [4:0]  RS1Addr;
     logic [4:0]  RS2Addr;
-
-    logic StoreLink;
-    logic [2:0]  CompareType;
   } id_ex_t;
 
   typedef struct packed {
@@ -50,12 +52,11 @@ module rv32i_top (
     logic [2:0]  Funct3;
     logic        WriteSel;
     logic        MemWrite;
-    logic	     MemRead;				// May be used later
+    logic	       MemRead;
     logic [31:0] ALUOut;
     logic [31:0] D2Fwd;
     logic [4:0]  RD;
-
-    logic StoreLink;
+    logic        StoreLink;
   } ex_mem_t;
 
   typedef struct packed {
@@ -65,8 +66,7 @@ module rv32i_top (
     logic [31:0] ALUOut;
     logic [31:0] MemAl;
     logic [4:0]  RD;
-
-    logic StoreLink;
+    logic        StoreLink;
   } mem_wb_t;
 
   // in = value entering the register, out = value leaving the register
@@ -81,25 +81,25 @@ module rv32i_top (
   mem_wb_t mem_wb_out;
 
   // CLR and EN for each register, as well as the program counter
-  logic CLR_PC,    EN_n_PC;
+  logic CLR_PC,    EN_PC;
   logic CLR_IF_ID, EN_n_IF_ID;
   logic CLR_ID_EX, EN_n_ID_EX;
   logic CLR_EX_M,  EN_n_EX_M;
   logic CLR_M_WB,  EN_n_M_WB;
 
-  // Set to CPU RST input signal so the CPU resets when RST is asserted
-  assign CLR_PC = RST;
-  assign CLR_IF_ID = RST;
-  assign CLR_ID_EX = RST;
-  assign CLR_EX_M  = RST;
-  assign CLR_M_WB = RST;
+  // // Set to CPU RST input signal so the CPU resets when RST is asserted
+  // assign CLR_PC = RST;
+  // assign CLR_IF_ID = RST;
+  // assign CLR_ID_EX = RST;
+  // assign CLR_EX_M  = RST;
+  // assign CLR_M_WB = RST;
   
-  // Enable all registers and PC since enable input is not yet used
-  assign EN_n_PC = 1'b1;
-  assign EN_n_IF_ID = 1'b0;
-  assign EN_n_ID_EX = 1'b0;
-  assign EN_n_EX_M = 1'b0;
-  assign EN_n_M_WB = 1'b0;
+  // // Enable all registers and PC since enable input is not yet used
+  // assign EN_PC = 1'b1;
+  // assign EN_n_IF_ID = 1'b0;
+  // assign EN_n_ID_EX = 1'b0;
+  // assign EN_n_EX_M = 1'b0;
+  // assign EN_n_M_WB = 1'b0;
 
   // ===========================================================================
   // Remaining (non-registered) signals
@@ -107,11 +107,17 @@ module rv32i_top (
 
   // IF
   logic [31:0] PC;
-  logic [31:0] PCNext, Instr_IF;
+  logic [31:0] PCNext, Instr_IF, PCPlus4;
+
+  // ID
+  logic        UsesRS1_ID, UsesRS2_ID;
 
   // EX
   logic [1:0]  RS1_FWD, RS2_FWD;
   logic [31:0] D1Fwd_EX, D2Fwd_EX, ALUIn1, ALUIn2, ALUOut_EX;
+  logic [31:0] MemFwdData;
+  logic [31:0] PCTarget_EX;
+  logic        PCSrc_EX;
 
   // MEM
   logic [31:0] Mem_M, MemAl_M;
@@ -121,21 +127,47 @@ module rv32i_top (
   logic [31:0] RegData1;
 
   // ===========================================================================
+  // Hazard detection unit
+  // ===========================================================================
+  hazard_unit u_hazard_unit (
+    .rst         (RST),
+    .rs1_ID      (if_id_out.Instr[19:15]),
+    .rs2_ID      (if_id_out.Instr[24:20]),
+    .uses_rs1_ID (UsesRS1_ID),
+    .uses_rs2_ID (UsesRS2_ID),
+    .mem_read_EX (id_ex_out.MemRead),
+    .rd_EX       (id_ex_out.RD),
+    .pc_src_EX   (PCSrc_EX),
+
+    .clr_pc      (CLR_PC),
+    .en_pc       (EN_PC),
+    .clr_if_id   (CLR_IF_ID),
+    .en_n_if_id  (EN_n_IF_ID),
+    .clr_id_ex   (CLR_ID_EX),
+    .en_n_id_ex  (EN_n_ID_EX),
+    .clr_ex_m    (CLR_EX_M),
+    .en_n_ex_m   (EN_n_EX_M),
+    .clr_m_wb    (CLR_M_WB),
+    .en_n_m_wb   (EN_n_M_WB)
+  );
+
+  // ===========================================================================
   // IF stage
   // ===========================================================================
+
+  // Adder: PC + 4 and next-PC mux for branch/jump target vs sequential
+  assign PCPlus4 = PC + 32'd4;
+  assign PCNext  = PCSrc_EX ? PCTarget_EX : PCPlus4;
 
   // PC register (Active-low EN tied to 0 in the schematic)
   program_counter u_program_counter(
     .clk(CLK),
-    .en(EN_n_PC),
+    .en(EN_PC),
     .rst(CLR_PC),
     .pc_next(PCNext),
     
     .pc(PC)
   );
-    
-  // Adder: PC + 4
-  assign PCNext = PC + 32'd4;
 
   instruction_mem u_instruction_mem (
     .clk(CLK),            // Not used in design, will be used later with cache possibly
@@ -149,12 +181,18 @@ module rv32i_top (
   assign if_id_in.PC    = PC;
   assign if_id_in.Instr = Instr_IF;
 
-  assign if_id_in.PC_next = PCNext;
+  assign if_id_in.PC_next = PCPlus4;
 
-  // Update register content at positive clock edge
+  // Update IF/ID register content at positive clock edge
+  // flush/reset inserts RV32I NOP
   always_ff @(posedge CLK) begin
-    if (CLR_IF_ID)        if_id_out <= '0;
-    else if (!EN_n_IF_ID) if_id_out <= if_id_in;
+    if (CLR_IF_ID) begin
+      if_id_out.PC <= 32'b0;
+      if_id_out.PC_next <= 32'b0;
+      if_id_out.Instr   <= 32'h0000_0013; //addi x0, x0, 0
+    end else if (!EN_n_IF_ID) begin
+      if_id_out <= if_id_in;
+    end
   end
 
   // ===========================================================================
@@ -182,7 +220,13 @@ module rv32i_top (
     .WriteEnable (id_ex_in.WriteEnable),
 
     .Comparison  (id_ex_in.CompareType),
-    .StoreLink   (id_ex_in.StoreLink)
+    .StoreLink   (id_ex_in.StoreLink),
+
+    .Branch      (id_ex_in.Branch),
+    .Jump        (id_ex_in.Jump),
+    .IsJALR      (id_ex_in.IsJALR),
+    .UsesRS1     (UsesRS1_ID),
+    .UsesRS2     (UsesRS2_ID)
   );
 
   // Register input MUX for JAL and JALR
@@ -208,7 +252,7 @@ module rv32i_top (
     .imm      (id_ex_in.ImmExt)
   );
   
-  // Update register content at positive clock edge
+  // Update ID/EX register content at positive clock edge
   always_ff @(posedge CLK) begin
     if (CLR_ID_EX)        id_ex_out <= '0;
     else if (!EN_n_ID_EX) id_ex_out <= id_ex_in;
@@ -230,6 +274,9 @@ module rv32i_top (
     .forward_b      (RS2_FWD)
   );
 
+  // forward PC+4 when MEM stage holds a JAL/JALR, otherwise ALUOut
+  assign MemFwdData = ex_mem_out.StoreLink ? ex_mem_out.PC_next : ex_mem_out.ALUOut;
+
   // Forwarding muxes: 00/default = register file, 01 = ALUOut_M (MEM), 10 = RegData (WB)
   always_comb begin
     case (RS1_FWD)
@@ -245,6 +292,16 @@ module rv32i_top (
     endcase
   end
 
+  // branch comparator and jump decision
+  branch_unit u_branch_unit (
+    .d1           (D1Fwd_EX),
+    .d2           (D2Fwd_EX),
+    .compare_type (id_ex_out.CompareType),
+    .branch       (id_ex_out.Branch),
+    .jump         (id_ex_out.Jump),
+    .pc_src       (PCSrc_EX)
+  );
+
   // ALU input muxes
   assign ALUIn1 = id_ex_out.RS1Source ? id_ex_out.PC     : D1Fwd_EX;   // 1 = PC (For AUIPC)
   assign ALUIn2 = id_ex_out.RS2Source ? id_ex_out.ImmExt : D2Fwd_EX;   // 1 = immediate
@@ -255,9 +312,12 @@ module rv32i_top (
     .op         (id_ex_out.ALUControl),
     
     .result     (ALUOut_EX),
-    .zero_flag  (),                 // not used yet (no branch hardware)
-    .less_flag  ()                  // not used yet (no branch hardware)
+    .zero_flag  (),
+    .less_flag  ()
   );
+
+  // JALR clears bit 0 of the computed target address
+  assign PCTarget_EX = id_ex_out.IsJALR ? {ALUOut_EX[31:1], 1'b0} : ALUOut_EX;
 
   // EX/MEM register
   assign ex_mem_in.WriteEnable = id_ex_out.WriteEnable;
@@ -273,7 +333,7 @@ module rv32i_top (
   assign ex_mem_in.PC_next = id_ex_out.PC_next;
 
 
-  // Update register content at positive clock edge
+  // Update EX/MEM register content at positive clock edge
   always_ff @(posedge CLK) begin
     if (CLR_EX_M)        ex_mem_out <= '0;
     else if (!EN_n_EX_M) ex_mem_out <= ex_mem_in;
@@ -314,7 +374,7 @@ module rv32i_top (
   assign mem_wb_in.PC_next = ex_mem_out.PC_next;
 
 
-  // Update register content at positive clock edge
+  // Update MEM/WB register content at positive clock edge
   always_ff @(posedge CLK) begin
     if (CLR_M_WB)        mem_wb_out <= '0;
     else if (!EN_n_M_WB) mem_wb_out <= mem_wb_in;

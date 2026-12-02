@@ -16,8 +16,13 @@ module control_unit
   output logic       WriteEnable,
 
   output logic [2:0] Comparison,
-  output logic StoreLink
-
+  output logic       StoreLink,
+// logic outputs for flush/stall
+  output logic       Branch,
+  output logic       Jump,
+  output logic       IsJALR,
+  output logic       UsesRS1,
+  output logic       UsesRS2
 );
   
   // Funct3 is unchanged (Might make sense to remove later)
@@ -100,23 +105,33 @@ module control_unit
     RS1Source = 1'b0;
     RS2Source = 1'b0;
     MemWrite = 1'b0;
+    MemRead = 1'b0;
     WriteSel = 1'b0;
     WriteEnable = 1'b0;
 
     Comparison = BEQ;
-    StoreLink = 0;
+    StoreLink = 1'b0;
+
+    Branch = 1'b0;
+    Jump = 1'b0;
+    IsJALR = 1'b0;
+    UsesRS1 = 1'b0;
+    UsesRS2 = 1'b0;
     
     // Drive output for each opcode
     case (opcode)
       OP_R: begin
         ALUControl = alu_op_r;
-        WriteEnable = 1'b1;  
+        WriteEnable = 1'b1;
+        UsesRS1 = 1'b1;
+        UsesRS2 = 1'b1;
       end
       
       OP_IMM: begin
         ALUControl = alu_op_i;
         RS2Source = 1'b1;
         WriteEnable = 1'b1;
+        UsesRS1 = 1'b1;
       end
       
       OP_LOAD: begin
@@ -125,12 +140,15 @@ module control_unit
         WriteSel = 1'b1;
         WriteEnable = 1'b1;
         MemRead = 1'b1;
+        UsesRS1 = 1'b1;
       end
       
       OP_STORE: begin
         ALUControl = ADD;
         RS2Source = 1'b1;
         MemWrite = 1'b1;
+        UsesRS1 = 1'b1;
+        UsesRS2 = 1'b1;
       end
       
       OP_BRANCH: begin
@@ -140,7 +158,9 @@ module control_unit
         RS2Source = 1'b1; // Select immediate
         RS1Source = 1'b1; // Select PC
         // Handle jump selection in execute stage
-
+        Branch = 1'b1;
+        UsesRS1 = 1'b1;
+        UsesRS2 = 1'b1;
       end
       
       OP_JAL: begin
@@ -150,8 +170,8 @@ module control_unit
         // Setup to write back into PC
         // Write PC + 4 into destination register, destination is already accepted and passed through pipeline regisers
         WriteEnable = 1'b1;
-        StoreLink = 1;
-
+        StoreLink = 1'b1;
+        Jump = 1'b1;
       end
       
       OP_JALR: begin
@@ -161,7 +181,10 @@ module control_unit
         // Setup to write back into PC
         // Write PC + 4 into destination register
         WriteEnable = 1'b1;
-        StoreLink = 1;
+        StoreLink = 1'b1;
+        Jump = 1'b1;
+        IsJALR = 1'b1;
+        UsesRS1 = 1'b1;
       end
 	
       OP_LUI: begin
@@ -176,6 +199,7 @@ module control_unit
         RS2Source = 1'b1;
         WriteEnable = 1'b1;
       end
+      default: ; //keep control signals 0 (NOP)
     endcase
   end   
 endmodule
