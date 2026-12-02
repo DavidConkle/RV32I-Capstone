@@ -4,8 +4,10 @@ src/01_Fetch/instruction_mem.sv
 src/02_Decode/control_unit.sv
 src/02_Decode/register_file.sv
 src/02_Decode/imm_gen.sv
+src/02_Decode/hazard_unit.sv
 src/03_Execute/forwarding_unit.sv
 src/03_Execute/alu.sv
-src/04_Memory/mem_interface.sv
+src/03_Execute/branch_unit.sv
+src/04_Memory/data_mem.sv
 src/04_Memory/data_aligner.sv
 src/top.sv
